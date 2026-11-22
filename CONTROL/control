@@ -1,0 +1,21 @@
+Package: nls-bard-audio
+Version: 0.1-1
+Architecture: armv7-3.2
+Section: sound
+Priority: optional
+Maintainer: Braille unlocker contributors
+Depends: nls-audio
+Description: BARD audiobook playback for the NLS eReader.
+ Lets the firmware's NLS BARD app and book reader download and play
+ DRM-protected BARD audiobooks on the NLS eReader. The stock firmware gates
+ audiobook playback to the NLS DA2 player through a device-model capability
+ check, even though the eReader shares the binaries and has working audio
+ (via nls-audio). This package overrides that capability check for the BARD
+ app and book reader with an LD_PRELOAD shim, and adds play/pause, stop,
+ rewind/fast-forward and a loop entry to the eReader keymap.
+ .
+ It uses the device's own NLS BARD certificate and per-book authorization to
+ decrypt content, exactly as the DA2 does; it does not circumvent or weaken
+ copy protection, and it extracts no keys. Applied via reboot-safe bind-mounts
+ that modify no firmware on disk; removing the package reverts to fully stock.
+Bread-Targets: nls-ereader-3.1.0

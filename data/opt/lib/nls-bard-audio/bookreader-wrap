@@ -1,0 +1,3 @@
+#!/bin/sh
+export LD_PRELOAD="/opt/lib/nls-bard-audio/hasaudio-shim.so${LD_PRELOAD:+:$LD_PRELOAD}"
+exec -a bookreader /run/nls-bard-audio/bin/bookreader "$@"

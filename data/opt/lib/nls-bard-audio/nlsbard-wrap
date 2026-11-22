@@ -1,0 +1,6 @@
+#!/bin/sh
+# Bind-mounted over /usr/bin/nlsbard by nls-bard-audio. Prepends the hasAudio/
+# hasActiveOutput override to baker's adapter LD_PRELOAD, then execs the stock
+# binary (copied to /run at boot), keeping argv0/comm = nlsbard.
+export LD_PRELOAD="/opt/lib/nls-bard-audio/hasaudio-shim.so${LD_PRELOAD:+:$LD_PRELOAD}"
+exec -a nlsbard /run/nls-bard-audio/bin/nlsbard "$@"

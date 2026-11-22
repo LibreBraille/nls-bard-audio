@@ -1,0 +1,114 @@
+#!/bin/sh
+# nls-bard-audio control script.
+#
+# Enables BARD audiobook playback on the NLS eReader without modifying firmware
+# on disk. Everything is assembled at boot and bind-mounted over the stock paths,
+# so booting without the package -- or after `disable`/`stop` -- is fully stock.
+#
+#   * hasAudio/hasActiveOutput LD_PRELOAD shim on nlsbard + bookreader. The stock
+#     binaries are copied to /run (tmpfs) and a shim-preload wrapper is bound over
+#     /usr/bin/<app>, so each app reports the device as audio-capable. The shim
+#     interposes exported C++ symbols, so it is firmware-build independent.
+#   * Additive audio keymap: play/pause, stop, rewind/FF and a loop/text-audio
+#     entry are added to the eReader (_NLSBR20) profile on free chords. Shipped
+#     per-firmware and bound only when the live stock keymap matches the manifest
+#     hash it was built against, so an unknown firmware falls back to stock keys.
+#
+# baker loads the keymaps once at boot and cannot be restarted (monit reboots the
+# device if baker dies), so changes take effect on reboot -- postinst/prerm mark
+# reboot-required. This script runs from S61nls-bard-audio, before S62apps.
+set -eu
+
+lib=/opt/lib/nls-bard-audio
+shim=$lib/hasaudio-shim.so
+state=/opt/etc/nls-bard-audio
+runbin=/run/nls-bard-audio/bin
+log() { logger -t nls-bard-audio "$*" 2>/dev/null || :; }
+
+is_bound() { grep -q " $1 " /proc/mounts 2>/dev/null; }
+sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+fw_target() {
+    # e.g. "NLS_eReader_3.1.0_build4432" from /etc/sw-versions first line
+    read -r product version _ < /etc/sw-versions 2>/dev/null || return 1
+    printf '%s_%s' "$product" "$version"
+}
+
+activation_allowed() {
+    # Only run under an active Cellshock unlock, matching the other packages.
+    [ -f /usr/lib/bread-boot/allowed.sh ] && [ ! -L /usr/lib/bread-boot/allowed.sh ] || return 1
+    . /usr/lib/bread-boot/allowed.sh
+    bread_boot_allowed
+}
+
+# Interpose one app: copy the stock binary to tmpfs, then bind the wrapper over it.
+wrap_app() {
+    name=$1 target=/usr/bin/$1 wrap=$lib/$1-wrap
+    [ -x "$target" ] && [ -x "$wrap" ] || return 0
+    is_bound "$target" && return 0
+    mkdir -p "$runbin"
+    cp -p "$target" "$runbin/$name.new" || { log "copy $target failed; $name stays stock"; return 0; }
+    mv -f "$runbin/$name.new" "$runbin/$name"
+    mount --bind "$wrap" "$target" || log "bind $target failed; $name stays stock"
+}
+
+# Bind our modified keymap over the stock one, but only if the live stock file is
+# exactly what we built the delta against (keeps us from clobbering a changed firmware).
+wrap_keymaps() {
+    kdir=$lib/keymaps/$(fw_target || echo none)
+    [ -f "$kdir/manifest" ] || { log "no keymap set for this firmware; audio on, keys stay stock"; return 0; }
+    while read -r want file; do
+        case "$want" in ''|\#*) continue ;; esac
+        live=/etc/keymapping/$file mod=$kdir/$file
+        [ -f "$live" ] && [ -f "$mod" ] || continue
+        is_bound "$live" && continue
+        got=$(sha "$live")
+        if [ "$got" = "$want" ]; then
+            mount --bind "$mod" "$live" || log "bind $live failed; keys for $file stay stock"
+        else
+            log "stock $file changed ($got != $want); keeping stock keys"
+        fi
+    done < "$kdir/manifest"
+}
+
+check() {
+    [ -f "$shim" ] || { echo 'shim missing' >&2; return 1; }
+    # Validate the shim loads on this firmware's loader before we ever wrap an app.
+    if ! LD_BIND_NOW=1 LD_PRELOAD="$shim" /bin/true 2>/dev/null; then
+        echo 'shim cannot load on this firmware' >&2; return 1
+    fi
+    echo 'nls-bard-audio: OK'
+}
+
+start() {
+    [ -e "$state/enabled" ] || { log 'disabled; stock startup'; return 0; }
+    activation_allowed || { log 'firmware activation absent; stock startup'; return 0; }
+    check >/dev/null 2>&1 || { log 'shim check failed; stock startup'; return 0; }
+    wrap_app nlsbard
+    wrap_app bookreader
+    wrap_keymaps
+}
+
+stop() {
+    for t in /usr/bin/nlsbard /usr/bin/bookreader \
+             /etc/keymapping/keymap_content_reader.xml /etc/keymapping/keymap_ui_toolbox.xml; do
+        is_bound "$t" && umount "$t" 2>/dev/null || :
+    done
+}
+
+status() {
+    if is_bound /usr/bin/bookreader; then echo 'nls-bard-audio active'; else echo 'nls-bard-audio inactive'; fi
+}
+
+enable()  { mkdir -p "$state"; : > "$state/enabled"; echo 'nls-bard-audio enabled (takes effect on reboot)'; }
+disable() { rm -f "$state/enabled"; echo 'nls-bard-audio disabled (reverts to stock on reboot)'; }
+
+case "${1:-}" in
+    start)   start ;;
+    stop)    stop ;;
+    check)   check ;;
+    enable)  enable ;;
+    disable) disable ;;
+    status)  status ;;
+    *) echo "usage: $0 {start|stop|enable|disable|check|status}" >&2; exit 2 ;;
+esac

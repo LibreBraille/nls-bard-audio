@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+[ -z "${IPKG_INSTROOT:-${OPKG_INSTROOT:-}}" ] || exit 0
+root=${NLS_BARD_AUDIO_ROOT:-}
+
+reboot_required() {
+    mkdir -p "$root/run"
+    for path in "$root/run/reboot-required" "$root/run/reboot-required.pkgs"; do
+        [ ! -L "$path" ] || { echo 'Refusing symlink reboot marker' >&2; return 1; }
+    done
+    touch "$root/run/reboot-required"
+    if ! grep -Fqx 'nls-bard-audio' "$root/run/reboot-required.pkgs" 2>/dev/null; then
+        printf '%s\n' 'nls-bard-audio' >> "$root/run/reboot-required.pkgs"
+    fi
+    echo 'REBOOT REQUIRED: nls-bard-audio removal completes after reboot.'
+}
+
+case "${1:-remove}" in
+    upgrade|failed-upgrade) exit 0 ;;
+    remove|deconfigure) ;;
+    *) exit 0 ;;
+esac
+
+"$root/opt/bin/nls-bard-audio" disable || :
+# Drop the live bind-mounts now so removing package files cannot leave a broken
+# wrapper over /usr/bin/nlsbard (running apps keep their in-memory copy).
+"$root/opt/bin/nls-bard-audio" stop || :
+reboot_required
