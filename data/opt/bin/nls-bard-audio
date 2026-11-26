@@ -10,9 +10,10 @@
 #     /usr/bin/<app>, so each app reports the device as audio-capable. The shim
 #     interposes exported C++ symbols, so it is firmware-build independent.
 #   * Additive audio keymap: play/pause, stop, rewind/FF and a loop/text-audio
-#     entry are added to the eReader (_NLSBR20) profile on free chords. Shipped
-#     per-firmware and bound only when the live stock keymap matches the manifest
-#     hash it was built against, so an unknown firmware falls back to stock keys.
+#     entry are added to the eReader (_NLSBR20) profile on free chords. At boot,
+#     keymap.awk applies them to a copy of the live stock keymap in /run, and the
+#     copy is bound only when both the stock file and the result match the hashes
+#     in keymaps.sha256, so an unknown firmware falls back to stock keys.
 #
 # baker loads the keymaps once at boot and cannot be restarted (monit reboots the
 # device if baker dies), so changes take effect on reboot -- postinst/prerm mark
@@ -23,16 +24,11 @@ lib=/opt/lib/nls-bard-audio
 shim=$lib/hasaudio-shim.so
 state=/opt/etc/nls-bard-audio
 runbin=/run/nls-bard-audio/bin
+runkeys=/run/nls-bard-audio/keymaps
 log() { logger -t nls-bard-audio "$*" 2>/dev/null || :; }
 
 is_bound() { grep -q " $1 " /proc/mounts 2>/dev/null; }
 sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
-
-fw_target() {
-    # e.g. "NLS_eReader_3.1.0_build4432" from /etc/sw-versions first line
-    read -r product version _ < /etc/sw-versions 2>/dev/null || return 1
-    printf '%s_%s' "$product" "$version"
-}
 
 activation_allowed() {
     # Only run under an active Cellshock unlock, matching the other packages.
@@ -52,23 +48,32 @@ wrap_app() {
     mount --bind "$wrap" "$target" || log "bind $target failed; $name stays stock"
 }
 
-# Bind our modified keymap over the stock one, but only if the live stock file is
-# exactly what we built the delta against (keeps us from clobbering a changed firmware).
+# Add our commands to a copy of each stock keymap and bind it over the stock one,
+# but only if the live stock file and the result are exactly the ones listed in
+# keymaps.sha256 (keeps us from clobbering a changed firmware).
 wrap_keymaps() {
-    kdir=$lib/keymaps/$(fw_target || echo none)
-    [ -f "$kdir/manifest" ] || { log "no keymap set for this firmware; audio on, keys stay stock"; return 0; }
-    while read -r want file; do
-        case "$want" in ''|\#*) continue ;; esac
-        live=/etc/keymapping/$file mod=$kdir/$file
-        [ -f "$live" ] && [ -f "$mod" ] || continue
+    [ -f "$lib/keymaps.sha256" ] || { log "no keymap list; audio on, keys stay stock"; return 0; }
+    mkdir -p "$runkeys"
+    while read -r stock patched file; do
+        case "$stock" in ''|\#*) continue ;; esac
+        live=/etc/keymapping/$file
+        [ -f "$live" ] || continue
         is_bound "$live" && continue
         got=$(sha "$live")
-        if [ "$got" = "$want" ]; then
-            mount --bind "$mod" "$live" || log "bind $live failed; keys for $file stay stock"
-        else
-            log "stock $file changed ($got != $want); keeping stock keys"
+        [ "$got" = "$stock" ] || { log "stock $file not recognised ($got); keeping stock keys"; continue; }
+        name=${file#keymap_}
+        mod=$runkeys/$file
+        if ! awk -v keymap="${name%.xml}" -f "$lib/keymap.awk" "$live" > "$mod.new"; then
+            rm -f "$mod.new"; log "could not add keys to $file; keeping stock keys"; continue
         fi
-    done < "$kdir/manifest"
+        if [ "$(sha "$mod.new")" != "$patched" ]; then
+            rm -f "$mod.new"; log "$file came out different than expected; keeping stock keys"; continue
+        fi
+        mv -f "$mod.new" "$mod"
+        mount --bind "$mod" "$live" || log "bind $live failed; keys for $file stay stock"
+        matched=1
+    done < "$lib/keymaps.sha256"
+    [ -n "${matched:-}" ] || log "stock keymaps not recognised on this firmware; audio on, keys stay stock"
 }
 
 check() {

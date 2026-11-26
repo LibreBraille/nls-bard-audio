@@ -1,0 +1,4 @@
+# nls-bard-audio keymaps: <stock sha256> <sha256 after keymap.awk> <file>
+# NLS eReader 3.1.0 (build 4432)
+7e1f0ee154e648ca2c57dcbf47ae765bc9d412c76fd8641e693c68d94ef86ae8 6bed20b30cc0e898e02e3982d3494d7461cf454538130d5bc0d9da4c34879f7c keymap_content_reader.xml
+9465fc7d980c43defcec1941215af86873d9038f4e75123e9e2358d22b05f19a 7d1a379601731e6106b66e2b6c01c69e123e94f6c5ada53f531e587da965077f keymap_ui_toolbox.xml

@@ -38,17 +38,18 @@ follows the Cellshock `menuext` / `nls-audio` pattern.
 - `/etc/init.d/S61nls-bard-audio` runs before `S62apps` (which starts `baker` and
   the apps) and calls `/opt/bin/nls-bard-audio start`.
 - `start` copies the stock `nlsbard` / `bookreader` to `/run` (tmpfs), binds a
-  shim-preload wrapper over `/usr/bin/<app>`, and binds the per-firmware modified
-  keymaps over `/etc/keymapping/` — but only when the live stock keymap matches the
-  manifest hash the delta was built against, so an unknown firmware keeps stock keys
-  (audio still works, just without the extra keys).
+  shim-preload wrapper over `/usr/bin/<app>`, and adds the audio keys to copies of
+  the stock keymaps in `/run` with `keymap.awk`, binding them over
+  `/etc/keymapping/`. It does this only when the stock keymap and the result match
+  the hashes in `keymaps.sha256`, so an unknown firmware keeps stock keys (audio
+  still works, just without the extra keys).
 - `baker` loads the keymaps once at boot and **cannot be restarted** (monit reboots
   the device if `baker` dies), so changes take effect on reboot. `postinst` / `prerm`
   mark `reboot-required`.
 
 The shim interposes exported C++ symbols, so it is independent of the firmware
-build; only the keymap deltas are firmware-specific (shipped under
-`keymaps/<product>_<version>/`).
+build. Only `keymaps.sha256` is firmware-specific: it lists the stock keymap
+hashes the additions are known to fit, and the hash of each result.
 
 ## Keys added (eReader `_NLSBR20` profile, free chords only — `Space+G`/braille
 grade is left untouched)
@@ -65,44 +66,50 @@ Speech-control commands (`StopTTS`, `ToggleTTS`) are intentionally **not** added
 the firmware's TTS-control commands target the vendor speech service the eReader
 lacks, so handling them belongs in `nls-speech`, not here.
 
-## Build
+## Build and install
 
-Needs an armhf cross compiler (the `bread-uitest` Arm GCC 10.3 toolchain is used by
-default; override with `CC=`) and `python3`.
-
-The per-firmware keymaps are **generated** from a device's stock keymaps, not
-committed here (the repo ships no firmware bytes). Generate them from a decrypted
-firmware's `keymapping/` directory, then build:
+The package is built by [Openbread](https://github.com/LibreBraille/openbread)'s
+`packages/nls-bard-audio` recipe, from a tagged release of this repo, and
+installs from the Openbread feed:
 
 ```sh
-sh build.sh regen /path/to/decrypted/firmware/etc/keymapping   # writes keymaps/<fw>/ + manifest
-sh build.sh                                                    # -> nls-bard-audio_<ver>_armv7-3.2.ipk
-```
-
-The `.ipk` is the classic ipkg container (a gzip-compressed tar of `debian-binary`
-+ `control.tar.gz` + `data.tar.gz`), which is what the device's Entware opkg
-expects.
-
-## Install
-
-```sh
-opkg install nls-bard-audio_*.ipk
+opkg install nls-bard-audio
 # reboot when prompted
 ```
 
 The apps appear audio-capable after the reboot. `opkg remove nls-bard-audio` and
 reboot to revert to stock.
 
+To build the shim yourself (needs an armhf cross compiler; override with `CC=`):
+
+```sh
+sh build.sh                 # -> build/hasaudio-shim.so
+sh tests/test-keymap.sh     # keymap.awk tests, on the host
+```
+
+### Supporting another firmware
+
+No firmware files are shipped or needed to build. To add a firmware, run
+`keymap.awk` on its stock `keymap_content_reader.xml` and `keymap_ui_toolbox.xml`
+and check the result, then add a line per file to `keymaps.sha256`:
+
+```sh
+awk -v keymap=ui_toolbox -f data/opt/lib/nls-bard-audio/keymap.awk keymap_ui_toolbox.xml > out.xml
+echo "$(sha256sum < keymap_ui_toolbox.xml | cut -d' ' -f1) $(sha256sum < out.xml | cut -d' ' -f1) keymap_ui_toolbox.xml"
+```
+
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
 | `src/hasaudio-shim.c` | the LD_PRELOAD shim (3 capability symbols → true) |
-| `build/gen-keymaps.py` | regenerate the additive keymap deltas from stock keymaps |
+| `build.sh` | builds the shim |
 | `data/opt/bin/nls-bard-audio` | control script (start/stop/enable/disable/check/status) |
-| `data/opt/lib/nls-bard-audio/` | shim `.so`, app wrappers, per-firmware keymaps + manifest |
+| `data/opt/lib/nls-bard-audio/keymap.awk` | adds the audio keys to a stock keymap |
+| `data/opt/lib/nls-bard-audio/keymaps.sha256` | stock keymaps it fits, and the expected results |
+| `data/opt/lib/nls-bard-audio/*-wrap` | app wrappers bound over `/usr/bin/<app>` |
 | `data/etc/init.d/S61nls-bard-audio` | thin boot hook |
-| `CONTROL/` | opkg `control`, `postinst`, `prerm`, `conffiles` |
+| `tests/test-keymap.sh` | tests for `keymap.awk` |
 
 ## License
 

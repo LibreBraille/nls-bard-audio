@@ -1,8 +1,3 @@
 # build artifacts
 *.ipk
-data/opt/lib/nls-bard-audio/hasaudio-shim.so
-
-# firmware-derived keymaps: regenerated from a device's stock keymaps with
-# `sh build.sh regen <firmware>/etc/keymapping` — not redistributed here, the
-# same way cellshock ships no firmware bytes.
-data/opt/lib/nls-bard-audio/keymaps/
+build/
